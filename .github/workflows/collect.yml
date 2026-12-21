@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Relire tout de suite les stats Roblox Analytics"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -29,6 +34,7 @@ jobs:
       - name: Relevé
         env:
           ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+          FORCE_ANALYTICS: ${{ inputs.force && '1' || '' }}
         run: node app/scripts/collect.mjs data
       - name: Enregistrer
         working-directory: data
