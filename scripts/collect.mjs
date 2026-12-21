@@ -73,6 +73,7 @@ await writeFile(join(OUT, "latest.json"), JSON.stringify(latest, null, 1));
 await writeFile(join(OUT, "history.json"), JSON.stringify(history));
 await collectAnalytics();
 await collectLive();
+await collectNow();
 console.log(`${latest.name} : ${latest.playing} en ligne, ${latest.visits} visites, ${history.length} relevés`);
 
 // ---------- Stats des joueurs et des pubs (API Analytics de Roblox, clé requise) ----------
@@ -117,6 +118,15 @@ async function collectAnalytics() {
 		discoverSeen: { metric: "UniqueUsersWithImpressions", granularity: "OneDay" },
 		discoverPlayRate: { metric: "ImpressionCVR", granularity: "OneDay" },
 	};
+	// Totaux depuis le lancement du jeu (15/12/2026).
+	const launch = "2026-12-15T00:00:00Z";
+	Object.assign(Q, {
+		allVisits: { metric: "Visits", granularity: "None", start: launch },
+		allPlayHours: { metric: "TotalPlayTimeHours", granularity: "None", start: launch },
+		allRobux: { metric: "DailyRevenue", granularity: "None", start: launch },
+		allPayers: { metric: "PayingUsers", granularity: "None", start: launch },
+		allUnique: { metric: "UniqueUsersWithPlaySessions", granularity: "None", start: launch },
+	});
 	for (const name of ["Onboarding", "WorldRun", "Rebirth", "Progression"]) {
 		Q["funnel" + name] = {
 			metric: "FunnelStepTotalCount",
@@ -190,7 +200,10 @@ async function collectLive() {
 	const days = {};
 	const errors = {};
 	const apiHeaders = { "x-api-key": API_KEY, Accept: "application/json" };
-	for (let i = 29; i >= 0; i--) {
+	// Tous les jours depuis le premier envoi (totaux depuis le lancement) ; seuls les deux
+	// derniers sont relus, les autres ne changent plus.
+	const count = Math.round((Date.parse(new Date(now).toISOString().slice(0, 10)) - Date.parse(FIRST_DAY)) / dayMs);
+	for (let i = count; i >= 0; i--) {
 		const day = new Date(now - i * dayMs).toISOString().slice(0, 10);
 		if (day < FIRST_DAY) continue;
 		if (i >= 2 && old.days?.[day]) {
@@ -223,4 +236,42 @@ async function collectLive() {
 	}
 	await writeFile(file, JSON.stringify({ time: Date.now(), days, errors }));
 	console.log(`Stats du jeu : ${Object.keys(days).length} jour(s), ${Object.keys(errors).length} erreur(s)`);
+}
+
+// ---------- Photo de l'instant (MemoryStore « LiveNow », une entrée par serveur) ----------
+async function collectNow() {
+	const file = join(OUT, "now.json");
+	if (!API_KEY) {
+		await writeFile(file, JSON.stringify({ time: Date.now(), missingKey: true, servers: [] }));
+		return;
+	}
+	const result = { time: Date.now(), servers: [] };
+	try {
+		let token = "";
+		for (let page = 0; page < 10; page++) {
+			const url = `https://apis.roblox.com/cloud/v2/universes/${UNIVERSE}/memory-store/sorted-maps/LiveNow/items?maxPageSize=100${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`;
+			const res = await fetch(url, { headers: { "x-api-key": API_KEY, Accept: "application/json" } });
+			const json = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(`${res.status} ${json.message || ""}`.trim());
+			const items = Object.values(json).find((v) => Array.isArray(v)) || [];
+			for (const item of items) {
+				let value = item.value;
+				if (typeof value === "string") {
+					try {
+						value = JSON.parse(value);
+					} catch {}
+				}
+				if (!value || typeof value !== "object") continue;
+				// Seulement des nombres et des noms courts : rien d'autre ne part sur le site.
+				const clean = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => typeof v === "number" && /^[\w .-]{1,40}$/.test(k)));
+				result.servers.push({ t: Number(value.t) || 0, players: Number(value.players) || 0, act: clean(value.act), win: clean(value.win) });
+			}
+			token = json.nextPageToken;
+			if (!token) break;
+		}
+	} catch (err) {
+		result.error = String(err.message || err).slice(0, 200);
+	}
+	await writeFile(file, JSON.stringify(result));
+	console.log(`En ce moment : ${result.servers.length} serveur(s)${result.error ? ", erreur " + result.error : ""}`);
 }

@@ -83,13 +83,29 @@
 		<div class="panel"><h2>Joueurs en ligne</h2><div class="chart"><canvas id="cPlayers"></canvas><div class="tip"></div></div></div>
 		<div class="panel"><h2>Visites (cumul)</h2><div class="chart"><canvas id="cVisits"></canvas><div class="tip"></div></div></div>
 	</div>
+	<h3>En ce moment <span class="sub" id="nWhen"></span></h3>
+	<div class="grid" id="nTiles"></div>
+	<div class="two">
+		<div class="panel"><h2>Ce que font les joueurs</h2><table class="rows" id="nAct"></table></div>
+		<div class="panel"><h2>Fenêtres ouvertes maintenant</h2><table class="rows" id="nWin"></table></div>
+	</div>
+
+	<h3>Depuis le lancement <span class="sub">(15/12/2026)</span></h3>
+	<div class="grid" id="tTiles"></div>
+
 	<h3>Dans le jeu <span class="sub" id="gWhen"></span></h3>
 	<div id="gMissing" class="panel" style="display:none">Ces stats sont envoyées par le jeu, dans le DataStore <b>LiveStats</b>. Il faut que la clé du secret <b>ROBLOX_API_KEY</b> ait aussi le droit <b>universe-datastores.objects:read</b> sur ce DataStore.</div>
 	<div id="gBody">
 		<div class="seg" id="gRange">
-			<button data-d="1" class="on">Aujourd'hui</button><button data-d="7">7 jours</button><button data-d="30">30 jours</button>
+			<button data-d="1" class="on">Aujourd'hui</button><button data-d="7">7 jours</button><button data-d="30">30 jours</button><button data-d="100000">Depuis le début</button>
 		</div>
 		<div class="grid" id="gTiles"></div>
+		<div class="panel"><h2>Aujourd'hui heure par heure <span class="sub">(heure de Paris)</span></h2>
+			<div class="sub">Joueurs arrivés</div><div class="bars" id="hPlayers" style="height:70px"></div>
+			<div class="sub" style="margin-top:8px">Minutes jouées</div><div class="bars" id="hPlay" style="height:70px"></div>
+			<div class="sub" style="margin-top:8px">Bugs</div><div class="bars" id="hErr" style="height:50px"></div>
+			<div class="sub" id="hAxis" style="display:flex;justify-content:space-between;margin-top:4px"></div>
+		</div>
 		<div class="two">
 			<div class="panel"><h2>Temps passé par activité</h2><table class="rows" id="gAct"></table></div>
 			<div class="panel"><h2>Fenêtres ouvertes</h2><table class="rows" id="gWin"></table></div>
@@ -406,6 +422,68 @@ function renderLive() {
 }
 document.querySelectorAll("#gRange button").forEach((b) => b.addEventListener("click", () => { liveRange = Number(b.dataset.d); localStorage.setItem("cvb-grange", liveRange); renderLive(); }));
 
+
+let nowStats = null;
+function renderNow() {
+	const tiles = $("nTiles");
+	if (!nowStats || nowStats.missingKey) {
+		$("nWhen").textContent = "";
+		tiles.replaceChildren(tile("Joueurs en ligne", $("playing").textContent, "API publique Roblox"));
+		table($("nAct"), []); table($("nWin"), []);
+		return;
+	}
+	const fresh = (nowStats.servers || []).filter((sv) => Date.now() / 1000 - sv.t < 180);
+	const act = {}, win = {};
+	let players = 0;
+	for (const sv of fresh) {
+		players += sv.players;
+		for (const [k, v] of Object.entries(sv.act)) act[k] = (act[k] || 0) + v;
+		for (const [k, v] of Object.entries(sv.win)) win[k] = (win[k] || 0) + v;
+	}
+	$("nWhen").textContent = "· photo du jeu " + ago(nowStats.time) + (nowStats.error ? " · " + nowStats.error : "");
+	tiles.replaceChildren(
+		tile("Joueurs en ligne", $("playing").textContent, "API publique, toutes les 30 s"),
+		tile("Joueurs vus par le jeu", num(players), "photo envoyée par les serveurs"),
+		tile("Serveurs actifs", num(fresh.length)),
+		tile("En course", num(Object.entries(act).filter(([k]) => !ACT[k]).reduce((a, [, v]) => a + v, 0))),
+	);
+	table($("nAct"), Object.entries(act).map(([k, v]) => [ACT[k] || "Course · " + k, v]).sort((a, b) => b[1] - a[1]), { fmt: (v) => num(v) + " joueur(s)" });
+	table($("nWin"), Object.entries(win).map(([k, v]) => [k, v]).sort((a, b) => b[1] - a[1]));
+}
+function renderHours() {
+	const day = new Date().toISOString().slice(0, 10);
+	const d = gameStats?.days?.[day] || {};
+	const offset = -new Date().getTimezoneOffset() / 60;
+	const series = (name, div = 1) => Array.from({ length: 24 }, (_, h) => d[`h${String(h).padStart(2, "0")}:${name}`] / div || 0);
+	const draw = (el, values, unit) => {
+		el.replaceChildren(); el.className = "bars";
+		const max = Math.max(1, ...values);
+		values.forEach((v, h) => {
+			const b = document.createElement("div"); b.style.height = (v / max) * 100 + "%";
+			b.title = `${String((h + offset + 24) % 24).padStart(2, "0")} h : ${num(v, 1)} ${unit}`; el.append(b);
+		});
+	};
+	draw($("hPlayers"), series("joins"), "joueur(s)");
+	draw($("hPlay"), series("play", 60), "min");
+	draw($("hErr"), series("errors"), "bug(s)");
+	$("hAxis").replaceChildren(...[0, 6, 12, 18, 23].map((h) => { const s = document.createElement("span"); s.textContent = String((h + offset + 24) % 24).padStart(2, "0") + " h"; return s; }));
+}
+function renderTotals() {
+	const a = (k) => { const p = analytics?.metrics?.[k]?.[0]?.points ?? []; return p.length ? p.reduce((x, q) => x + (q[1] ?? 0), 0) : null; };
+	const t = gameStats ? liveTotals(100000) : {};
+	const sumG = (prefix) => Object.entries(t).filter(([k]) => k.startsWith(prefix)).reduce((x, [, v]) => x + v, 0);
+	$("tTiles").replaceChildren(
+		tile("Visites", latest ? num(latest.visits) : "–", "compteur public"),
+		tile("Joueurs uniques", num(a("allUnique")), "Roblox Analytics"),
+		tile("Heures jouées", num(a("allPlayHours"), 1), "Roblox Analytics"),
+		tile("Robux gagnés", num(a("allRobux")), num(a("allPayers")) + " acheteur(s)"),
+		tile("Favoris", latest ? num(latest.favorites) : "–"),
+		tile("Courses lancées", num(sumG("run:start:")), "compté par le jeu"),
+		tile("Wins gagnés", big(t["wins:Source"] ?? 0), "compté par le jeu"),
+		tile("Bugs", num(sumG("err:")), "compté par le jeu"),
+	);
+}
+
 async function loadHistory() {
 	const bust = "?t=" + Math.floor(Date.now() / 60000);
 	const [l, h] = await Promise.all([
@@ -417,7 +495,11 @@ async function loadHistory() {
 	analytics = await fetch(HISTORY_URL + "analytics.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
 	renderAnalytics();
 	gameStats = await fetch(HISTORY_URL + "livestats.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
+	nowStats = await fetch(HISTORY_URL + "now.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
 	renderLive();
+	renderNow();
+	renderHours();
+	renderTotals();
 }
 async function tickLive() {
 	try {

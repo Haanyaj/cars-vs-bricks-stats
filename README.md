@@ -14,6 +14,8 @@ Site : https://haanyaj.github.io/cars-vs-bricks-stats/
 Le jeu écrit ses compteurs chaque minute dans le DataStore `LiveStats` (clés `<jour UTC>_<1-10>`). L'Action les additionne dans `livestats.json` : joueurs, temps par activité, fenêtres, bugs, courses, Wins, achats…
 La clé a besoin en plus du droit `universe-datastores.objects:read` sur le DataStore `LiveStats`.
 
+« En ce moment » : chaque serveur écrit toutes les 30 s une photo (joueurs, activité, fenêtres) dans la MemoryStore `LiveNow`. Droit en plus : `memory-store.sorted-map:read`. Le relevé tourne toutes les 5 min (GitHub peut le retarder).
+
 ## Clé (stats des joueurs et des pubs)
 
 Joueurs, nouveaux, parties, temps de jeu, rétention, plateformes, pays, funnels, Robux et pubs sponsorisées viennent de l'API Analytics de Roblox (relevé une fois par heure).
