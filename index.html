@@ -45,6 +45,9 @@
 	.bars div { flex:1; background:var(--accent); border-radius:3px 3px 0 0; min-height:1px; }
 	h3 { margin:24px 0 10px; font-size:18px; font-weight:600; }
 	details { color:var(--sub); font-size:12px; margin-top:8px; }
+	.seg { display:inline-flex; gap:6px; margin:0 0 12px; }
+	.seg button.on { background:var(--accent); color:#1a1200; border-color:var(--accent); }
+	.rows td.m { text-align:right; color:var(--sub); width:70px; font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body>
@@ -79,6 +82,24 @@
 	<div class="two">
 		<div class="panel"><h2>Joueurs en ligne</h2><div class="chart"><canvas id="cPlayers"></canvas><div class="tip"></div></div></div>
 		<div class="panel"><h2>Visites (cumul)</h2><div class="chart"><canvas id="cVisits"></canvas><div class="tip"></div></div></div>
+	</div>
+	<h3>Dans le jeu <span class="sub" id="gWhen"></span></h3>
+	<div id="gMissing" class="panel" style="display:none">Ces stats sont envoyées par le jeu, dans le DataStore <b>LiveStats</b>. Il faut que la clé du secret <b>ROBLOX_API_KEY</b> ait aussi le droit <b>universe-datastores.objects:read</b> sur ce DataStore.</div>
+	<div id="gBody">
+		<div class="seg" id="gRange">
+			<button data-d="1" class="on">Aujourd'hui</button><button data-d="7">7 jours</button><button data-d="30">30 jours</button>
+		</div>
+		<div class="grid" id="gTiles"></div>
+		<div class="two">
+			<div class="panel"><h2>Temps passé par activité</h2><table class="rows" id="gAct"></table></div>
+			<div class="panel"><h2>Fenêtres ouvertes</h2><table class="rows" id="gWin"></table></div>
+			<div class="panel"><h2>Courses par monde</h2><table class="rows" id="gRuns"></table></div>
+			<div class="panel"><h2>Bugs</h2><table class="rows" id="gErr"></table></div>
+			<div class="panel"><h2>Actions des joueurs</h2><table class="rows" id="gActions"></table></div>
+			<div class="panel"><h2>Achats</h2><table class="rows" id="gBuy"></table></div>
+			<div class="panel"><h2>Tutoriel et progression</h2><table class="rows" id="gTuto"></table></div>
+			<div class="panel"><h2>Missions et événements</h2><table class="rows" id="gMisc"></table></div>
+		</div>
 	</div>
 	<h3>Joueurs <span class="sub" id="aWhen"></span></h3>
 	<div id="aMissing" class="panel" style="display:none">Ces stats viennent de l'API Analytics de Roblox. Il faut une clé avec le droit <b>universe.analytics:read</b>, rangée dans le secret chiffré <b>ROBLOX_API_KEY</b> du dépôt.</div>
@@ -298,6 +319,93 @@ function renderAnalytics() {
 	for (const [k, e] of errs) { const d = document.createElement("div"); d.textContent = k + " : " + e; $("aErrors").append(d); }
 }
 
+
+let gameStats = null;
+let liveRange = Number(localStorage.getItem("cvb-grange") || 1);
+const big = (v) => {
+	if (v == null) return "–";
+	const a = Math.abs(v);
+	if (a < 1e6) return num(v);
+	const units = [[1e33, "Dc"], [1e30, "No"], [1e27, "Oc"], [1e24, "Sp"], [1e21, "Sx"], [1e18, "Qi"], [1e15, "Qa"], [1e12, "T"], [1e9, "B"], [1e6, "M"]];
+	for (const [u, n] of units) if (a >= u) return (v / u).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " " + n;
+	return v.toExponential(2);
+};
+const ACT = { Hub: "Hub", Treadmill: "Tapis d'entraînement", Window: "Dans une fenêtre", Idle: "Inactif (1 min et plus)" };
+const ACTION = { ClaimDaily: "Récompense du jour réclamée", ClaimGift: "Cadeau réclamé", ClaimMissions: "Coffre des missions", BuyCar: "Voiture achetée", EquipCar: "Voiture équipée", BuyTitle: "Titre acheté", EquipTitle: "Titre équipé", UpgradeRelic: "Relique améliorée", Teleport: "Téléportation de monde", Home: "Retour au hub", LeaveTreadmill: "Sortie du tapis", Nitro: "Hyper Nitro", EquipStyle: "Style équipé", Redeem: "Code entré", Tutorial: "Étape de tutoriel", Setting: "Réglage changé", Buy: "Ouverture d'un achat", Rebirth: "Bouton renaissance" };
+function liveTotals(days) {
+	const keys = Object.keys(gameStats?.days || {}).sort().slice(-days);
+	const t = {};
+	for (const d of keys) for (const [k, v] of Object.entries(gameStats.days[d])) t[k] = k.startsWith("max:") ? Math.max(t[k] ?? 0, v) : (t[k] ?? 0) + v;
+	return t;
+}
+function table(el, list, cols) {
+	el.replaceChildren();
+	if (!list.length) { el.innerHTML = '<tr><td class="sub">Rien sur la période</td></tr>'; return; }
+	const max = Math.max(1, ...list.map((x) => x[1]));
+	for (const [label, v, extra] of list) {
+		const tr = el.insertRow();
+		tr.insertCell().textContent = label;
+		const c = tr.insertCell(); c.className = "n"; c.textContent = cols?.fmt ? cols.fmt(v) : num(v);
+		const b = tr.insertCell(); b.style.width = "40%";
+		const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = (v / max) * 100 + "%"; b.append(bar);
+		if (cols?.extra) { const m = tr.insertCell(); m.className = "m"; m.textContent = extra ?? ""; }
+	}
+}
+const pick = (t, prefix) => Object.entries(t).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v]);
+function renderLive() {
+	if (!gameStats) return;
+	const missing = gameStats.missingKey && !Object.keys(gameStats.days || {}).length;
+	$("gMissing").style.display = missing ? "" : "none";
+	$("gBody").style.display = missing ? "none" : "";
+	document.querySelectorAll("#gRange button").forEach((b) => b.classList.toggle("on", Number(b.dataset.d) === liveRange));
+	if (missing) return;
+	const t = liveTotals(liveRange);
+	const last = t["max:updatedAt"];
+	$("gWhen").textContent = "· jour UTC (commence à 1 h à Paris)" + (last ? " · dernier envoi du jeu " + ago(last * 1000) : " · le jeu n'a encore rien envoyé");
+	const sum = (prefix) => pick(t, prefix).reduce((a, [, v]) => a + v, 0);
+	const minPerGame = t.sessionsEnded ? t.sessionSeconds / 60 / t.sessionsEnded : null;
+	$("gTiles").replaceChildren(
+		tile("En ligne maintenant", $("playing").textContent),
+		tile("Joueurs", num(t.sessions ?? 0), "arrivées dans le jeu"),
+		tile("Nouveaux", num(t.newPlayers ?? 0)),
+		tile("Minutes par partie", num(minPerGame, 1), num((t.sessionSeconds ?? 0) / 3600, 1) + " h au total"),
+		tile("Tutoriels finis", num(t["tuto:done"] ?? 0), num(t["tuto:skipped"] ?? 0) + " passés"),
+		tile("Courses lancées", num(sum("run:start:")), num(sum("run:World Finished:")) + " mondes finis"),
+		tile("Murs cassés", num(t["progress:walls"] ?? 0)),
+		tile("Wins gagnés", big(t["wins:Source"] ?? 0), big(t["wins:Sink"] ?? 0) + " dépensés"),
+		tile("Renaissances", num(sum("rebirth:"))),
+		tile("Robux dépensés", num(t.robux ?? 0), num(t.purchases ?? 0) + " achat(s)"),
+		tile("Bugs", num(sum("err:")), pick(t, "err:").length + " endroit(s)"),
+		tile("Pic dans un serveur", num(t["max:serverPeak"] ?? 0), "joueurs en même temps"),
+	);
+	table($("gAct"), pick(t, "act:").map(([k, v]) => [ACT[k] || "Course · " + k, v / 60]).sort((a, b) => b[1] - a[1]), { fmt: (v) => num(v) + " min" });
+	const wins = {};
+	for (const [k, v] of pick(t, "win:")) { const [name, f] = k.split(":"); (wins[name] ||= { n: 0, s: 0 })[f] = v; }
+	table($("gWin"), Object.entries(wins).map(([k, w]) => [k, w.n, w.n ? num(w.s / w.n) + " s moy." : ""]).sort((a, b) => b[1] - a[1]), { extra: true });
+	const runs = {};
+	for (const [k, v] of pick(t, "run:")) {
+		const [step, world] = [k.slice(0, k.lastIndexOf(":")), k.slice(k.lastIndexOf(":") + 1).replace(/^World - /, "")];
+		(runs[world] ||= {})[step] = v;
+	}
+	table($("gRuns"), Object.entries(runs).map(([w, r]) => [w, r.start ?? 0, `${num(r["Stage Cleared"] ?? 0)} étapes · ${num(r["World Finished"] ?? 0)} finis`]).sort((a, b) => b[1] - a[1]), { extra: true });
+	table($("gErr"), pick(t, "err:").map(([k, v]) => { const [o, sc, l] = k.split(":"); return [`${sc} · ligne ${l}`, v, o === "client" ? "client" : "serveur"]; }).sort((a, b) => b[1] - a[1]), { extra: true });
+	table($("gActions"), pick(t, "action:").map(([k, v]) => [ACTION[k] || k, v]).sort((a, b) => b[1] - a[1]));
+	const buys = {};
+	for (const [k, v] of pick(t, "buy:")) { const [kind, name, f] = k.split(":"); (buys[name] ||= { kind, n: 0, robux: 0 })[f] = v; }
+	table($("gBuy"), Object.entries(buys).map(([k, b]) => [k, b.n, num(b.robux) + " R$"]).sort((a, b) => b[1] - a[1]), { extra: true });
+	table($("gTuto"), [
+		["Étapes du tutoriel faites", t["tuto:steps"] ?? 0], ["Tutoriels finis", t["tuto:done"] ?? 0], ["Tutoriels passés", t["tuto:skipped"] ?? 0],
+		["Niveau max atteint", t.maxLevel ?? 0],
+		...pick(t, "best:").map(([k, v]) => ["Nouvelle meilleure étape · " + k.replace(/^World - /, ""), v]),
+	].filter((x) => x[1] > 0));
+	table($("gMisc"), [
+		...pick(t, "progress:").filter(([k]) => k !== "walls").map(([k, v]) => ["Mission · " + k, v]),
+		...pick(t, "event:").map(([k, v]) => ["Événement · " + k, v]),
+		...pick(t, "journey:").map(([k, v]) => ["Première fois · " + k, v]),
+	].sort((a, b) => b[1] - a[1]));
+}
+document.querySelectorAll("#gRange button").forEach((b) => b.addEventListener("click", () => { liveRange = Number(b.dataset.d); localStorage.setItem("cvb-grange", liveRange); renderLive(); }));
+
 async function loadHistory() {
 	const bust = "?t=" + Math.floor(Date.now() / 60000);
 	const [l, h] = await Promise.all([
@@ -308,6 +416,8 @@ async function loadHistory() {
 	hist = h || [];
 	analytics = await fetch(HISTORY_URL + "analytics.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
 	renderAnalytics();
+	gameStats = await fetch(HISTORY_URL + "livestats.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
+	renderLive();
 }
 async function tickLive() {
 	try {

@@ -72,6 +72,7 @@ history = history.filter((h) => latest.time - h[0] < KEEP_MS);
 await writeFile(join(OUT, "latest.json"), JSON.stringify(latest, null, 1));
 await writeFile(join(OUT, "history.json"), JSON.stringify(history));
 await collectAnalytics();
+await collectLive();
 console.log(`${latest.name} : ${latest.playing} en ligne, ${latest.visits} visites, ${history.length} relevés`);
 
 // ---------- Stats des joueurs et des pubs (API Analytics de Roblox, clé requise) ----------
@@ -167,4 +168,59 @@ async function collectAnalytics() {
 	}
 	await writeFile(file, JSON.stringify(result));
 	console.log(`Analytics : ${Object.keys(result.metrics).length} ok, ${Object.keys(result.errors).length} en erreur`);
+}
+
+// ---------- Stats envoyées par le jeu (DataStore « LiveStats », clé requise) ----------
+// Le jeu écrit chaque minute dans « <jour UTC>_<1-10> ». On additionne les 10 parts de chaque
+// jour. Les jours finis depuis plus d'un jour ne changent plus : gardés tels quels.
+async function collectLive() {
+	const file = join(OUT, "livestats.json");
+	let old = { days: {} };
+	try {
+		old = JSON.parse(await readFile(file, "utf8"));
+	} catch {}
+	if (!API_KEY) {
+		await writeFile(file, JSON.stringify({ time: Date.now(), missingKey: true, days: old.days || {} }));
+		return;
+	}
+	const FIRST_DAY = "2026-12-21";
+	const SHARDS = 10;
+	const dayMs = 86400e3;
+	const now = Date.now();
+	const days = {};
+	const errors = {};
+	const apiHeaders = { "x-api-key": API_KEY, Accept: "application/json" };
+	for (let i = 29; i >= 0; i--) {
+		const day = new Date(now - i * dayMs).toISOString().slice(0, 10);
+		if (day < FIRST_DAY) continue;
+		if (i >= 2 && old.days?.[day]) {
+			days[day] = old.days[day];
+			continue;
+		}
+		const total = {};
+		let found = false;
+		for (let shard = 1; shard <= SHARDS; shard++) {
+			const url = `https://apis.roblox.com/cloud/v2/universes/${UNIVERSE}/data-stores/LiveStats/entries/${day}_${shard}`;
+			try {
+				const res = await fetch(url, { headers: apiHeaders });
+				if (res.status === 404) continue;
+				const json = await res.json().catch(() => ({}));
+				if (!res.ok) throw new Error(`${res.status} ${json.message || ""}`.trim());
+				let value = json.value;
+				if (typeof value === "string") value = JSON.parse(value);
+				if (!value || typeof value !== "object") continue;
+				found = true;
+				for (const [key, v] of Object.entries(value)) {
+					if (typeof v !== "number") continue;
+					total[key] = key.startsWith("max:") ? Math.max(total[key] ?? 0, v) : (total[key] ?? 0) + v;
+				}
+			} catch (err) {
+				errors[`${day}_${shard}`] = String(err.message || err).slice(0, 200);
+			}
+		}
+		if (found) days[day] = total;
+		else if (old.days?.[day]) days[day] = old.days[day];
+	}
+	await writeFile(file, JSON.stringify({ time: Date.now(), days, errors }));
+	console.log(`Stats du jeu : ${Object.keys(days).length} jour(s), ${Object.keys(errors).length} erreur(s)`);
 }
