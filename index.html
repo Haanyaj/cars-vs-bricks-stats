@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cars vs Bricks — stats en direct</title>
+<style>
+	:root { --bg:#0f1115; --card:#181b22; --line:#262a33; --ink:#eceef2; --sub:#9aa1ad; --accent:#ffb020; --ok:#2fd27a; --bad:#ff5a5a; --blue:#4c9dff; }
+	* { box-sizing: border-box; }
+	body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, "Segoe UI", sans-serif; }
+	main { max-width:1100px; margin:0 auto; padding:24px; }
+	header { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
+	header img { width:64px; height:64px; border-radius:14px; background:var(--card); }
+	h1 { margin:0; font-size:22px; font-weight:600; }
+	.sub { color:var(--sub); font-size:13px; }
+	.live { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--sub); }
+	.dot { width:9px; height:9px; border-radius:50%; background:var(--ok); }
+	.dot.err { background:var(--bad); }
+	.dot.pulse { animation:p 1s ease-out; }
+	@keyframes p { from { box-shadow:0 0 0 0 rgba(47,210,122,.7);} to { box-shadow:0 0 0 10px rgba(47,210,122,0);} }
+	.controls { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+	input, select, button { background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font:inherit; font-size:13px; }
+	button { cursor:pointer; } button:hover { border-color:var(--sub); }
+	.grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:16px; }
+	.tile { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+	.tile .k { color:var(--sub); font-size:13px; }
+	.tile .v { font-size:28px; font-weight:600; font-variant-numeric:tabular-nums; }
+	.tile .d { font-size:12px; color:var(--sub); font-variant-numeric:tabular-nums; }
+	.tile.hero { border-color:var(--accent); }
+	.tile.hero .v { color:var(--accent); font-size:40px; }
+	.up { color:var(--ok)!important; } .down { color:var(--bad)!important; }
+	.panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:16px; }
+	.panel h2 { margin:0 0 8px; font-size:15px; font-weight:600; }
+	.chart { position:relative; height:220px; }
+	canvas { width:100%; height:100%; display:block; }
+	.tip { position:absolute; pointer-events:none; background:#000c; border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:12px; display:none; white-space:nowrap; }
+	.err { color:var(--bad); font-size:13px; }
+	.two { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px; }
+	a { color:var(--blue); }
+</style>
+</head>
+<body>
+<main>
+	<header>
+		<img id="icon" alt="" />
+		<div>
+			<h1 id="name">Chargement…</h1>
+			<div class="sub" id="meta"></div>
+			<div class="live"><span class="dot" id="dot"></span><span id="status">connexion…</span></div>
+		</div>
+		<div class="controls">
+			<select id="range" title="Période des courbes">
+				<option value="6">6 h</option>
+				<option value="24" selected>24 h</option>
+				<option value="168">7 jours</option>
+				<option value="720">30 jours</option>
+			</select>
+			<button id="now">Actualiser</button>
+		</div>
+	</header>
+
+	<div class="grid">
+		<div class="tile hero"><div class="k">Joueurs en ligne</div><div class="v" id="playing">–</div><div class="d" id="playingD"></div></div>
+		<div class="tile"><div class="k">Serveurs publics</div><div class="v" id="servers">–</div><div class="d" id="serversD"></div></div>
+		<div class="tile"><div class="k">Visites</div><div class="v" id="visits">–</div><div class="d" id="visitsD"></div></div>
+		<div class="tile"><div class="k">Favoris</div><div class="v" id="favs">–</div><div class="d" id="favsD"></div></div>
+		<div class="tile"><div class="k">Avis positifs</div><div class="v" id="likes">–</div><div class="d" id="likesD"></div></div>
+		<div class="tile"><div class="k">Dernière mise à jour du jeu</div><div class="v" id="upd" style="font-size:20px">–</div><div class="d" id="updD"></div></div>
+	</div>
+
+	<div class="two">
+		<div class="panel"><h2>Joueurs en ligne</h2><div class="chart"><canvas id="cPlayers"></canvas><div class="tip"></div></div></div>
+		<div class="panel"><h2>Visites (cumul)</h2><div class="chart"><canvas id="cVisits"></canvas><div class="tip"></div></div></div>
+	</div>
+	<div class="sub">Joueurs, visites et favoris lus en direct toutes les 30 s. Votes, serveurs et historique : relevé automatique toutes les 10 min (30 jours gardés). Pic de joueurs sur la période : <b id="peak">–</b>. <span class="err" id="err"></span></div>
+</main>
+
+<script>
+const UNIVERSE = "10788357580";
+const HISTORY_URL = "https://raw.githubusercontent.com/Haanyaj/cars-vs-bricks-stats/data/";
+const LIVE_URL = "https://games.roproxy.com/v1/games?universeIds=" + UNIVERSE;
+const $ = (id) => document.getElementById(id);
+const nf = new Intl.NumberFormat("fr-FR");
+$("range").value = localStorage.getItem("cvb-range") || "24";
+
+let hist = [];
+let latest = null;
+let live = [];
+
+function ago(t) {
+	const s = (Date.now() - new Date(t)) / 1000;
+	if (s < 60) return "à l'instant";
+	if (s < 3600) return `il y a ${Math.round(s / 60)} min`;
+	if (s < 86400) return `il y a ${Math.round(s / 3600)} h`;
+	return `il y a ${Math.round(s / 86400)} j`;
+}
+function delta(el, now, before, label) {
+	if (before == null || now == null) { el.textContent = ""; el.className = "d"; return; }
+	const d = now - before;
+	el.textContent = (d > 0 ? "+" : "") + nf.format(d) + " " + label;
+	el.className = "d" + (d > 0 ? " up" : d < 0 ? " down" : "");
+}
+function points() {
+	const from = Date.now() - Number($("range").value) * 3600e3;
+	const lastT = hist.length ? hist[hist.length - 1][0] : 0;
+	return hist.concat(live.filter((p) => p[0] > lastT)).filter((p) => p[0] >= from);
+}
+function at(ms) {
+	const t = Date.now() - ms;
+	return hist.find((h) => h[0] >= t);
+}
+
+function render() {
+	if (!latest) return;
+	const cur = live.length ? live[live.length - 1] : null;
+	const playing = cur ? cur[1] : latest.playing;
+	const visits = cur ? cur[2] : latest.visits;
+	const favs = cur ? cur[3] : latest.favorites;
+	document.title = `${playing} en ligne — ${latest.name}`;
+	$("name").textContent = latest.name;
+	$("meta").textContent = `${latest.creator ?? ""} · ${latest.genre || "—"} · ${latest.maxPlayers} joueurs max`;
+	if (latest.icon) $("icon").src = latest.icon;
+	$("playing").textContent = nf.format(playing);
+	$("servers").textContent = latest.servers == null ? "?" : nf.format(latest.servers);
+	$("serversD").textContent = "relevé " + ago(latest.time);
+	$("visits").textContent = nf.format(visits);
+	$("favs").textContent = nf.format(favs);
+	const tv = (latest.upVotes ?? 0) + (latest.downVotes ?? 0);
+	$("likes").textContent = latest.upVotes == null ? "?" : tv ? Math.round((latest.upVotes / tv) * 100) + " %" : "—";
+	$("likesD").textContent = latest.upVotes == null ? "" : `${nf.format(latest.upVotes)} pour · ${nf.format(latest.downVotes)} contre`;
+	$("upd").textContent = ago(latest.updated);
+	$("updD").textContent = new Date(latest.updated).toLocaleString("fr-FR");
+	const h1 = at(3600e3), d1 = at(86400e3);
+	delta($("playingD"), playing, h1?.[1], "en 1 h");
+	delta($("visitsD"), visits, d1?.[2], "en 24 h");
+	delta($("favsD"), favs, d1?.[3], "en 24 h");
+	const pts = points();
+	$("peak").textContent = pts.length ? nf.format(Math.max(...pts.map((p) => p[1]))) : "–";
+	draw($("cPlayers"), pts.map((p) => [p[0], p[1]]), "#ffb020", true);
+	draw($("cVisits"), pts.map((p) => [p[0], p[2]]), "#4c9dff", false);
+}
+
+function draw(cv, pts, color, step) {
+	const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+	cv.width = W * dpr; cv.height = H * dpr;
+	const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+	const L = 48, R = 10, T = 10, B = 22;
+	g.font = "11px system-ui"; g.fillStyle = "#9aa1ad";
+	if (pts.length < 2) { g.fillText("Le graphe se remplit à chaque relevé…", L, H / 2); cv._pts = null; return; }
+	const x0 = pts[0][0], x1 = pts[pts.length - 1][0];
+	let y0 = Math.min(...pts.map((p) => p[1])), y1 = Math.max(...pts.map((p) => p[1]));
+	if (step) y0 = 0;
+	if (y1 - y0 < 4) y1 = y0 + 4;
+	const X = (t) => L + ((t - x0) / (x1 - x0 || 1)) * (W - L - R);
+	const Y = (v) => H - B - ((v - y0) / (y1 - y0)) * (H - T - B);
+	g.strokeStyle = "#262a33"; g.lineWidth = 1;
+	for (let i = 0; i <= 4; i++) {
+		const v = y0 + ((y1 - y0) * i) / 4, y = Math.round(Y(v)) + 0.5;
+		g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
+		g.fillText(nf.format(Math.round(v)), 4, y + 4);
+	}
+	const long = x1 - x0 > 86400e3;
+	const fmt = (t) => new Date(t).toLocaleString("fr-FR", long ? { day: "2-digit", month: "2-digit", hour: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+	g.fillText(fmt(x0), L, H - 6); const e = fmt(x1); g.fillText(e, W - R - g.measureText(e).width, H - 6);
+	g.beginPath();
+	pts.forEach(([t, v], i) => {
+		const x = X(t), y = Y(v);
+		if (i === 0) g.moveTo(x, y); else if (step) { g.lineTo(x, Y(pts[i - 1][1])); g.lineTo(x, y); } else g.lineTo(x, y);
+	});
+	g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+	g.lineTo(X(x1), Y(y0)); g.lineTo(X(x0), Y(y0)); g.closePath(); g.fillStyle = color + "22"; g.fill();
+	const [lt, lv] = pts[pts.length - 1];
+	g.beginPath(); g.arc(X(lt), Y(lv), 4, 0, 7); g.fillStyle = color; g.fill();
+	cv._pts = pts.map(([t, v]) => ({ x: X(t), t, v }));
+}
+
+document.querySelectorAll("canvas").forEach((cv) => {
+	const tip = cv.nextElementSibling;
+	cv.addEventListener("mousemove", (ev) => {
+		if (!cv._pts) return;
+		const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left;
+		const p = cv._pts.reduce((a, b) => (Math.abs(b.x - mx) < Math.abs(a.x - mx) ? b : a));
+		tip.style.display = "block";
+		tip.textContent = `${new Date(p.t).toLocaleString("fr-FR")} : ${nf.format(p.v)}`;
+		tip.style.left = Math.min(p.x + 8, r.width - tip.offsetWidth) + "px"; tip.style.top = "4px";
+	});
+	cv.addEventListener("mouseleave", () => (tip.style.display = "none"));
+});
+
+async function loadHistory() {
+	const bust = "?t=" + Math.floor(Date.now() / 60000);
+	const [l, h] = await Promise.all([
+		fetch(HISTORY_URL + "latest.json" + bust).then((r) => r.ok ? r.json() : null),
+		fetch(HISTORY_URL + "history.json" + bust).then((r) => r.ok ? r.json() : []),
+	]);
+	if (l) latest = l;
+	hist = h || [];
+}
+async function tickLive() {
+	try {
+		const g = (await (await fetch(LIVE_URL)).json()).data?.[0];
+		if (!g) throw new Error("pas de réponse");
+		live.push([Date.now(), g.playing ?? 0, g.visits ?? 0, g.favoritedCount ?? 0]);
+		live = live.slice(-500);
+		if (!latest) latest = { name: g.name, creator: g.creator?.name, maxPlayers: g.maxPlayers, updated: g.updated, genre: g.genre_l1, playing: g.playing, visits: g.visits, favorites: g.favoritedCount, time: Date.now() };
+		else latest.updated = g.updated;
+		$("dot").className = "dot"; void $("dot").offsetWidth; $("dot").className = "dot pulse";
+		$("status").textContent = "en direct · relevé à " + new Date().toLocaleTimeString("fr-FR");
+		$("err").textContent = "";
+	} catch (e) {
+		$("dot").className = "dot err";
+		$("status").textContent = "direct indisponible · historique seul";
+	}
+	render();
+}
+async function refresh() {
+	try { await loadHistory(); } catch (e) { $("err").textContent = "Historique indisponible : " + e.message; }
+	await tickLive();
+}
+$("range").onchange = () => { localStorage.setItem("cvb-range", $("range").value); render(); };
+$("now").onclick = refresh;
+addEventListener("resize", render);
+refresh();
+setInterval(tickLive, 30e3);
+setInterval(loadHistory, 5 * 60e3);
+</script>
+</body>
+</html>

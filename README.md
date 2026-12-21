@@ -1,0 +1,18 @@
+# Cars vs Bricks — stats en direct
+
+Tableau de bord du jeu Roblox **Cars vs Bricks** (univers `10788357580`).
+
+Site : https://haanyaj.github.io/cars-vs-bricks-stats/
+
+## Comment ça marche
+
+- **La page** (`index.html`, GitHub Pages) lit les joueurs, les visites et les favoris en direct toutes les 30 s.
+- **L'Action** `Relevé des stats` tourne toutes les 10 min. Elle relève tout (votes et serveurs compris) et l'écrit sur la branche `data` (`latest.json`, `history.json`, 30 jours gardés). C'est l'historique des courbes, même quand personne n'a la page ouverte.
+
+## Clé
+
+Les stats publiques n'ont pas besoin de clé.
+Si une clé Roblox Open Cloud devient utile, elle va **uniquement** dans un secret chiffré du dépôt :
+Settings > Secrets and variables > Actions > `ROBLOX_API_KEY`.
+Elle n'est jamais écrite dans la page ni dans un fichier.
+Prendre une clé en **lecture seule**, jamais la clé de publication du jeu.
