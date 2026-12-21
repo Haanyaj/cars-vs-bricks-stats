@@ -228,9 +228,9 @@ function tile(k, v, d) {
 	el.children[0].textContent = k; el.children[1].textContent = v; el.children[2].textContent = d || "";
 	return el;
 }
-function rows(table, series, fmt = num) {
+function rows(table, series, fmt = num, keepOrder = false) {
 	table.replaceChildren();
-	const list = (series ?? []).map((s) => [s.label || "—", s.points.reduce((a, p) => a + (p[1] ?? 0), 0)]).sort((a, b) => b[1] - a[1]);
+	const list = (series ?? []).map((s) => [s.label || "—", s.points.reduce((a, p) => a + (p[1] ?? 0), 0)]).sort((a, b) => keepOrder ? a[0].localeCompare(b[0], "fr", { numeric: true }) : b[1] - a[1]);
 	const max = Math.max(1, ...list.map((x) => x[1]));
 	if (!list.length) { table.innerHTML = '<tr><td class="sub">Pas encore de données</td></tr>'; return; }
 	for (const [label, v] of list) {
@@ -273,7 +273,7 @@ function renderAnalytics() {
 	);
 	bars($("bDau"), pts("dau"), (v) => num(v) + " joueurs");
 	bars($("bPlay"), pts("playHours"), (v) => num(v, 1) + " h");
-	rows($("tBuckets"), M("sessionBuckets"));
+	rows($("tBuckets"), M("sessionBuckets"), num, true);
 	rows($("tPlatform"), M("platform"));
 	rows($("tCountry"), M("country"));
 	const f = $("tFunnels"); f.replaceChildren();
@@ -281,7 +281,7 @@ function renderAnalytics() {
 		if (!M(key)?.length) continue;
 		const h = document.createElement("div"); h.className = "sub"; h.style.marginTop = "8px"; h.textContent = title;
 		const t = document.createElement("table"); t.className = "rows";
-		f.append(h, t); rows(t, M(key));
+		f.append(h, t); rows(t, M(key), num, true);
 	}
 	if (!f.children.length) f.innerHTML = '<span class="sub">Pas encore de données</span>';
 	const imp = sumV("adImpressions"), clk = sumV("adClicks");
