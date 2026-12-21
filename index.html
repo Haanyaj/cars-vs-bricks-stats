@@ -381,7 +381,6 @@ function renderLive() {
 	const sum = (prefix) => pick(t, prefix).reduce((a, [, v]) => a + v, 0);
 	const minPerGame = t.sessionsEnded ? t.sessionSeconds / 60 / t.sessionsEnded : null;
 	$("gTiles").replaceChildren(
-		tile("En ligne maintenant", $("playing").textContent),
 		tile("Joueurs", num(t.sessions ?? 0), "arrivées dans le jeu"),
 		tile("Nouveaux", num(t.newPlayers ?? 0)),
 		tile("Minutes par partie", num(minPerGame, 1), num((t.sessionSeconds ?? 0) / 3600, 1) + " h au total"),
@@ -485,17 +484,15 @@ function renderTotals() {
 }
 
 async function loadHistory() {
-	const bust = "?t=" + Math.floor(Date.now() / 60000);
-	const [l, h] = await Promise.all([
-		fetch(HISTORY_URL + "latest.json" + bust).then((r) => r.ok ? r.json() : null),
-		fetch(HISTORY_URL + "history.json" + bust).then((r) => r.ok ? r.json() : []),
-	]);
+	// Adresse unique et pas de cache navigateur : toujours le dernier relevé.
+	const get = (file, fallback) => fetch(HISTORY_URL + file + "?t=" + Date.now(), { cache: "no-store" }).then((r) => r.ok ? r.json() : fallback).catch(() => fallback);
+	const [l, h] = await Promise.all([get("latest.json", null), get("history.json", [])]);
 	if (l) latest = l;
 	hist = h || [];
-	analytics = await fetch(HISTORY_URL + "analytics.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
+	analytics = await get("analytics.json", null);
 	renderAnalytics();
-	gameStats = await fetch(HISTORY_URL + "livestats.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
-	nowStats = await fetch(HISTORY_URL + "now.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
+	gameStats = await get("livestats.json", null);
+	nowStats = await get("now.json", null);
 	renderLive();
 	renderNow();
 	renderHours();
@@ -512,6 +509,7 @@ async function tickLive() {
 		$("dot").className = "dot"; void $("dot").offsetWidth; $("dot").className = "dot pulse";
 		$("status").textContent = "en direct · relevé à " + new Date().toLocaleTimeString("fr-FR");
 		$("err").textContent = "";
+		renderNow();
 	} catch (e) {
 		$("dot").className = "dot err";
 		$("status").textContent = "direct indisponible · historique seul";
