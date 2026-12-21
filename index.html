@@ -37,6 +37,14 @@
 	.err { color:var(--bad); font-size:13px; }
 	.two { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px; }
 	a { color:var(--blue); }
+	.rows { width:100%; border-collapse:collapse; font-size:14px; }
+	.rows td { padding:6px 4px; border-top:1px solid var(--line); }
+	.rows td.n { text-align:right; font-variant-numeric:tabular-nums; width:70px; }
+	.bar { height:10px; border-radius:5px; background:var(--blue); min-width:2px; }
+	.bars { display:flex; align-items:flex-end; gap:2px; height:120px; }
+	.bars div { flex:1; background:var(--accent); border-radius:3px 3px 0 0; min-height:1px; }
+	h3 { margin:24px 0 10px; font-size:18px; font-weight:600; }
+	details { color:var(--sub); font-size:12px; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -71,6 +79,24 @@
 	<div class="two">
 		<div class="panel"><h2>Joueurs en ligne</h2><div class="chart"><canvas id="cPlayers"></canvas><div class="tip"></div></div></div>
 		<div class="panel"><h2>Visites (cumul)</h2><div class="chart"><canvas id="cVisits"></canvas><div class="tip"></div></div></div>
+	</div>
+	<h3>Joueurs <span class="sub" id="aWhen"></span></h3>
+	<div id="aMissing" class="panel" style="display:none">Ces stats viennent de l'API Analytics de Roblox. Il faut une clé avec le droit <b>universe.analytics:read</b>, rangée dans le secret chiffré <b>ROBLOX_API_KEY</b> du dépôt.</div>
+	<div id="aBody">
+		<div class="grid" id="aTiles"></div>
+		<div class="two">
+			<div class="panel"><h2>Joueurs par jour (30 j)</h2><div class="bars" id="bDau"></div></div>
+			<div class="panel"><h2>Heures jouées par jour (30 j)</h2><div class="bars" id="bPlay"></div></div>
+		</div>
+		<div class="two">
+			<div class="panel"><h2>Durée des parties</h2><table class="rows" id="tBuckets"></table></div>
+			<div class="panel"><h2>Plateformes</h2><table class="rows" id="tPlatform"></table></div>
+			<div class="panel"><h2>Pays</h2><table class="rows" id="tCountry"></table></div>
+			<div class="panel"><h2>Étapes clés (funnels)</h2><div id="tFunnels"></div></div>
+		</div>
+		<h3>Pubs et découverte</h3>
+		<div class="grid" id="adTiles"></div>
+		<details id="aErrors"></details>
 	</div>
 	<div class="sub">Joueurs, visites et favoris lus en direct toutes les 30 s. Votes, serveurs et historique : relevé automatique toutes les 10 min (30 jours gardés). Pic de joueurs sur la période : <b id="peak">–</b>. <span class="err" id="err"></span></div>
 </main>
@@ -187,6 +213,91 @@ document.querySelectorAll("canvas").forEach((cv) => {
 	cv.addEventListener("mouseleave", () => (tip.style.display = "none"));
 });
 
+
+let analytics = null;
+const pct = (v) => v == null ? "–" : (v <= 1 ? v * 100 : v).toFixed(1).replace(".", ",") + " %";
+const num = (v, d = 0) => v == null ? "–" : Number(v).toLocaleString("fr-FR", { maximumFractionDigits: d });
+const M = (k) => analytics?.metrics?.[k];
+const pts = (k, i = 0) => (M(k)?.[i]?.points ?? []).filter((p) => p[1] != null);
+const lastV = (k) => { const p = pts(k); return p.length ? p[p.length - 1][1] : null; };
+const sumV = (k) => { const p = pts(k); return p.length ? p.reduce((a, b) => a + b[1], 0) : null; };
+const maxV = (k) => { const p = pts(k); return p.length ? Math.max(...p.map((x) => x[1])) : null; };
+function tile(k, v, d) {
+	const el = document.createElement("div"); el.className = "tile";
+	el.innerHTML = '<div class="k"></div><div class="v"></div><div class="d"></div>';
+	el.children[0].textContent = k; el.children[1].textContent = v; el.children[2].textContent = d || "";
+	return el;
+}
+function rows(table, series, fmt = num) {
+	table.replaceChildren();
+	const list = (series ?? []).map((s) => [s.label || "—", s.points.reduce((a, p) => a + (p[1] ?? 0), 0)]).sort((a, b) => b[1] - a[1]);
+	const max = Math.max(1, ...list.map((x) => x[1]));
+	if (!list.length) { table.innerHTML = '<tr><td class="sub">Pas encore de données</td></tr>'; return; }
+	for (const [label, v] of list) {
+		const tr = table.insertRow();
+		tr.insertCell().textContent = label;
+		const c = tr.insertCell(); c.className = "n"; c.textContent = fmt(v);
+		const b = tr.insertCell(); b.style.width = "45%";
+		const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = (v / max) * 100 + "%"; b.append(bar);
+	}
+}
+function bars(el, p, fmt) {
+	el.replaceChildren();
+	if (!p.length) { el.textContent = "Pas encore de données"; el.className = "bars sub"; return; }
+	const max = Math.max(1, ...p.map((x) => x[1]));
+	for (const [t, v] of p) {
+		const b = document.createElement("div"); b.style.height = (v / max) * 100 + "%";
+		b.title = new Date(t).toLocaleDateString("fr-FR") + " : " + fmt(v); el.append(b);
+	}
+}
+function renderAnalytics() {
+	if (!analytics) return;
+	const missing = analytics.missingKey;
+	$("aMissing").style.display = missing ? "" : "none";
+	$("aBody").style.display = missing ? "none" : "";
+	$("aWhen").textContent = missing ? "" : "· relevé " + ago(analytics.time) + " · données Roblox par jour, en retard d'un jour environ";
+	if (missing) return;
+	const newS = (M("dauNew") ?? []).find((s) => /true|new|nouv/i.test(s.label));
+	const newSum = newS ? newS.points.reduce((a, p) => a + (p[1] ?? 0), 0) : null;
+	$("aTiles").replaceChildren(
+		tile("Joueurs (dernier jour)", num(lastV("dau")), "MAU : " + num(lastV("mau"))),
+		tile("Nouveaux joueurs (30 j)", num(newSum)),
+		tile("Parties lancées (30 j)", num(sumV("sessions"))),
+		tile("Minutes par partie", num(lastV("sessionMin"), 1), "dernier jour"),
+		tile("Minutes par joueur et par jour", num(lastV("playMinPerDau"), 1)),
+		tile("Heures jouées (30 j)", num(sumV("playHours"), 1)),
+		tile("Rétention J1", pct(lastV("d1")), "reviennent le lendemain"),
+		tile("Rétention J7", pct(lastV("d7")), "reviennent 7 jours après"),
+		tile("Pic de joueurs (28 j)", num(maxV("peak"))),
+		tile("Robux gagnés (30 j)", num(sumV("robux")), num(sumV("payers")) + " acheteurs"),
+	);
+	bars($("bDau"), pts("dau"), (v) => num(v) + " joueurs");
+	bars($("bPlay"), pts("playHours"), (v) => num(v, 1) + " h");
+	rows($("tBuckets"), M("sessionBuckets"));
+	rows($("tPlatform"), M("platform"));
+	rows($("tCountry"), M("country"));
+	const f = $("tFunnels"); f.replaceChildren();
+	for (const [key, title] of [["funnelOnboarding", "Tutoriel"], ["funnelWorldRun", "Course dans un monde"], ["funnelProgression", "Progression"], ["funnelRebirth", "Renaissance"]]) {
+		if (!M(key)?.length) continue;
+		const h = document.createElement("div"); h.className = "sub"; h.style.marginTop = "8px"; h.textContent = title;
+		const t = document.createElement("table"); t.className = "rows";
+		f.append(h, t); rows(t, M(key));
+	}
+	if (!f.children.length) f.innerHTML = '<span class="sub">Pas encore de données</span>';
+	const imp = sumV("adImpressions"), clk = sumV("adClicks");
+	$("adTiles").replaceChildren(
+		tile("Vues des pubs sponsorisées (30 j)", num(imp)),
+		tile("Clics sur les pubs (30 j)", num(clk), imp ? "taux de clic " + pct(clk / imp) : ""),
+		tile("Dépense pubs (30 j)", sumV("adSpendUsd") == null ? "–" : num(sumV("adSpendUsd"), 2) + " $"),
+		tile("Vu dans Découvrir (dernier jour)", num(lastV("discoverSeen")), "joueurs uniques"),
+		tile("Taux de lancement depuis la vignette", pct(lastV("discoverPlayRate"))),
+	);
+	const errs = Object.entries(analytics.errors ?? {});
+	$("aErrors").style.display = errs.length ? "" : "none";
+	$("aErrors").innerHTML = "<summary>" + errs.length + " stat(s) non reçue(s)</summary>";
+	for (const [k, e] of errs) { const d = document.createElement("div"); d.textContent = k + " : " + e; $("aErrors").append(d); }
+}
+
 async function loadHistory() {
 	const bust = "?t=" + Math.floor(Date.now() / 60000);
 	const [l, h] = await Promise.all([
@@ -195,6 +306,8 @@ async function loadHistory() {
 	]);
 	if (l) latest = l;
 	hist = h || [];
+	analytics = await fetch(HISTORY_URL + "analytics.json" + bust).then((r) => r.ok ? r.json() : null).catch(() => null);
+	renderAnalytics();
 }
 async function tickLive() {
 	try {

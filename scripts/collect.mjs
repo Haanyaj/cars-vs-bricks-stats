@@ -10,7 +10,8 @@ const OUT = process.argv[2] || "data";
 const KEEP_MS = 30 * 24 * 3600e3;
 
 const headers = { "User-Agent": "cars-vs-bricks-stats", Accept: "application/json" };
-if (process.env.ROBLOX_API_KEY) headers["x-api-key"] = process.env.ROBLOX_API_KEY;
+// La clé ne part que vers apis.roblox.com (API Analytics), jamais vers les API publiques.
+const API_KEY = process.env.ROBLOX_API_KEY || "";
 
 async function getJson(url) {
 	const res = await fetch(url, { headers });
@@ -70,4 +71,100 @@ history = history.filter((h) => latest.time - h[0] < KEEP_MS);
 
 await writeFile(join(OUT, "latest.json"), JSON.stringify(latest, null, 1));
 await writeFile(join(OUT, "history.json"), JSON.stringify(history));
+await collectAnalytics();
 console.log(`${latest.name} : ${latest.playing} en ligne, ${latest.visits} visites, ${history.length} relevés`);
+
+// ---------- Stats des joueurs et des pubs (API Analytics de Roblox, clé requise) ----------
+// Données par jour, mises à jour par Roblox avec du retard : relevé une fois par heure suffit.
+async function collectAnalytics() {
+	const file = join(OUT, "analytics.json");
+	if (!API_KEY) {
+		await writeFile(file, JSON.stringify({ time: Date.now(), missingKey: true }));
+		return;
+	}
+	try {
+		const old = JSON.parse(await readFile(file, "utf8"));
+		if (!old.missingKey && Date.now() - old.time < 55 * 60e3 && !process.env.FORCE_ANALYTICS) return;
+	} catch {}
+
+	const day = 86400e3;
+	const today = Math.floor(Date.now() / day) * day;
+	const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+	const end = iso(Date.now() - (Date.now() % 3600e3));
+	const start30 = iso(today - 30 * day);
+	const start27 = iso(today - 27 * day);
+
+	const Q = {
+		dau: { metric: "DailyActiveUsers", granularity: "OneDay" },
+		dauNew: { metric: "DailyActiveUsers", granularity: "OneDay", breakdown: ["IsNewUser"] },
+		mau: { metric: "MonthlyActiveUsers", granularity: "OneDay" },
+		sessions: { metric: "Visits", granularity: "OneDay" },
+		sessionMin: { metric: "AverageSessionLengthMinutes", granularity: "OneDay" },
+		playMinPerDau: { metric: "AveragePlayTimeMinutesPerDAU", granularity: "OneDay" },
+		playHours: { metric: "TotalPlayTimeHours", granularity: "OneDay" },
+		d1: { metric: "ForwardD1Retention", granularity: "OneDay" },
+		d7: { metric: "ForwardD7Retention", granularity: "OneDay" },
+		peak: { metric: "PeakConcurrentPlayers", granularity: "OneDay", start: start27 },
+		platform: { metric: "DailyActiveUsers", granularity: "None", breakdown: ["Platform"] },
+		country: { metric: "DailyActiveUsers", granularity: "None", breakdown: ["Country"], limit: 8 },
+		sessionBuckets: { metric: "TotalSessionsEndedInBucket", granularity: "None", breakdown: ["SessionTimeBucket"] },
+		robux: { metric: "DailyRevenue", granularity: "OneDay" },
+		payers: { metric: "PayingUsers", granularity: "OneDay" },
+		adImpressions: { metric: "SponsoredAdsImpressions", granularity: "OneDay" },
+		adClicks: { metric: "SponsoredAdsClicks", granularity: "OneDay" },
+		adSpendUsd: { metric: "SponsoredAdsSpendUsd", granularity: "OneDay" },
+		discoverSeen: { metric: "UniqueUsersWithImpressions", granularity: "OneDay" },
+		discoverPlayRate: { metric: "ImpressionCVR", granularity: "OneDay" },
+	};
+	for (const name of ["Onboarding", "WorldRun", "Rebirth", "Progression"]) {
+		Q["funnel" + name] = {
+			metric: "FunnelStepTotalCount",
+			granularity: "None",
+			breakdown: ["FunnelStep"],
+			filter: [{ dimension: "FunnelName", values: [name], operation: "In" }],
+		};
+	}
+
+	const base = `https://apis.roblox.com/analytics-query-api/`;
+	const apiHeaders = { "x-api-key": API_KEY, "Content-Type": "application/json", Accept: "application/json" };
+	const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+	async function run(q) {
+		const body = { metric: q.metric, granularity: q.granularity, startTime: q.start || start30, endTime: end };
+		if (q.breakdown) body.breakdown = q.breakdown;
+		if (q.filter) body.filter = q.filter;
+		if (q.limit) body.limit = q.limit;
+		let res = await fetch(`${base}v1/universes/${UNIVERSE}/metrics`, { method: "POST", headers: apiHeaders, body: JSON.stringify(body) });
+		let json = await res.json().catch(() => ({}));
+		if (!res.ok && res.status !== 202) throw new Error(`${res.status} ${json.message || json.error?.message || ""}`.trim());
+		for (let i = 0; !json.done && json.path && i < 30; i++) {
+			await wait(2000);
+			res = await fetch(base + json.path.replace(/^\//, ""), { headers: apiHeaders });
+			json = await res.json().catch(() => ({}));
+			if (!res.ok && res.status !== 202) throw new Error(`${res.status} ${json.message || ""}`.trim());
+		}
+		if (json.error) throw new Error(`${json.error.code} ${json.error.message}`);
+		if (!json.done) throw new Error("trop long");
+		// Une série par valeur de découpage : { label, points: [[jour, valeur, statut]] }
+		return (json.response?.values ?? []).map((s) => ({
+			label: (s.breakdowns ?? []).map((b) => b.value ?? b.values?.join(",") ?? JSON.stringify(b)).join(" / "),
+			points: (s.dataPoints ?? []).map((p) => [Date.parse(p.time) || p.time, p.value ?? null, p.status ?? ""]),
+		}));
+	}
+
+	const result = { time: Date.now(), from: start30, to: end, metrics: {}, errors: {} };
+	const entries = Object.entries(Q);
+	for (let i = 0; i < entries.length; i += 4) {
+		await Promise.all(
+			entries.slice(i, i + 4).map(async ([key, q]) => {
+				try {
+					result.metrics[key] = await run(q);
+				} catch (err) {
+					result.errors[key] = String(err.message || err).slice(0, 200);
+				}
+			}),
+		);
+	}
+	await writeFile(file, JSON.stringify(result));
+	console.log(`Analytics : ${Object.keys(result.metrics).length} ok, ${Object.keys(result.errors).length} en erreur`);
+}

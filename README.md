@@ -9,10 +9,10 @@ Site : https://haanyaj.github.io/cars-vs-bricks-stats/
 - **La page** (`index.html`, GitHub Pages) lit les joueurs, les visites et les favoris en direct toutes les 30 s.
 - **L'Action** `Relevé des stats` tourne toutes les 10 min. Elle relève tout (votes et serveurs compris) et l'écrit sur la branche `data` (`latest.json`, `history.json`, 30 jours gardés). C'est l'historique des courbes, même quand personne n'a la page ouverte.
 
-## Clé
+## Clé (stats des joueurs et des pubs)
 
-Les stats publiques n'ont pas besoin de clé.
-Si une clé Roblox Open Cloud devient utile, elle va **uniquement** dans un secret chiffré du dépôt :
+Joueurs, nouveaux, parties, temps de jeu, rétention, plateformes, pays, funnels, Robux et pubs sponsorisées viennent de l'API Analytics de Roblox (relevé une fois par heure).
+Il faut une clé Open Cloud avec **uniquement** le droit `universe.analytics:read` sur ce jeu, rangée dans un secret chiffré du dépôt :
 Settings > Secrets and variables > Actions > `ROBLOX_API_KEY`.
 Elle n'est jamais écrite dans la page ni dans un fichier.
 Prendre une clé en **lecture seule**, jamais la clé de publication du jeu.
