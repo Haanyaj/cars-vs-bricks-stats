@@ -25,6 +25,8 @@ La clé a besoin en plus du droit `universe-datastores.objects:read` sur le Data
 
 « En ce moment » : chaque serveur écrit toutes les 30 s une photo (joueurs, activité, fenêtres) dans la MemoryStore `LiveNow`. Droit en plus : `memory-store.sorted-map:read`. Le relevé tourne toutes les 5 min.
 
+« Avis des joueurs » : les messages envoyés au robot du hub, lus dans le DataStore `Feedback_v1`. Droits : `universe-datastores.objects:list` et `universe-datastores.objects:read`. Le site est public : le relevé n'écrit ni pseudo ni identifiant, et cache les liens, mails, @comptes et numéros de téléphone. Ce tri n'est pas parfait. Un avis effacé chez Roblox disparaît de la page au relevé suivant, mais reste dans l'historique Git de la branche `data`.
+
 ## Clé (stats des joueurs et des pubs)
 
 Joueurs, nouveaux, parties, temps de jeu, rétention, plateformes, pays, funnels, Robux et pubs sponsorisées viennent de l'API Analytics de Roblox (relevé une fois par heure).

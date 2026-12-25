@@ -47,7 +47,7 @@ jobs:
             next=$((SECONDS + 300))
             git -C app pull -q --ff-only || true
             if timeout 240 node app/scripts/collect.mjs data; then
-              git -C data add latest.json history.json analytics.json livestats.json now.json
+              git -C data add -- "*.json"
               git -C data commit -q -m "Relevé $(date -u +%FT%TZ)" || true
               git -C data push -q || echo "::warning::Envoi raté, nouvel essai au prochain relevé"
             else
