@@ -7,7 +7,7 @@ Site : https://haanyaj.github.io/cars-vs-bricks-stats/
 ## Comment ça marche
 
 - **La page** (`index.html`, GitHub Pages) lit les joueurs, les visites et les favoris en direct toutes les 30 s.
-- **L'Action** `Relevé des stats` est prévue toutes les 5 min, mais GitHub la retarde souvent de plusieurs heures. La page affiche l'âge du dernier relevé. L'Action relève tout (votes et serveurs compris) et l'écrit sur la branche `data` (`latest.json`, `history.json`, 30 jours gardés). C'est l'historique des courbes, même quand personne n'a la page ouverte.
+- **L'Action** `Relevé des stats` fait un relevé toutes les 5 min. Le cron de GitHub a souvent des heures de retard : chaque tâche tourne donc 5 h 40 en boucle, puis lance la suivante. Pour tout arrêter : désactiver le workflow, puis annuler la tâche en cours. La page affiche l'âge du dernier relevé. L'Action relève tout (votes et serveurs compris) et l'écrit sur la branche `data` (`latest.json`, `history.json`, 30 jours gardés). C'est l'historique des courbes, même quand personne n'a la page ouverte.
 
 ## Lire les chiffres
 
@@ -23,7 +23,7 @@ Site : https://haanyaj.github.io/cars-vs-bricks-stats/
 Le jeu écrit ses compteurs chaque minute dans le DataStore `LiveStats` (clés `<jour UTC>_<1-10>`). L'Action les additionne dans `livestats.json` : joueurs, temps par activité, fenêtres, bugs, courses, Wins, achats…
 La clé a besoin en plus du droit `universe-datastores.objects:read` sur le DataStore `LiveStats`.
 
-« En ce moment » : chaque serveur écrit toutes les 30 s une photo (joueurs, activité, fenêtres) dans la MemoryStore `LiveNow`. Droit en plus : `memory-store.sorted-map:read`. Le relevé tourne toutes les 5 min (GitHub peut le retarder).
+« En ce moment » : chaque serveur écrit toutes les 30 s une photo (joueurs, activité, fenêtres) dans la MemoryStore `LiveNow`. Droit en plus : `memory-store.sorted-map:read`. Le relevé tourne toutes les 5 min.
 
 ## Clé (stats des joueurs et des pubs)
 
