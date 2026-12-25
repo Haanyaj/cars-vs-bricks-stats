@@ -1,17 +1,17 @@
 {
- "time": 1798146814605,
+ "time": 1798161950643,
  "universeId": 10788357580,
  "placeId": 85646574123730,
  "name": "Cars vs Bricks",
  "creator": "Haanyaaj",
- "playing": 5,
- "visits": 1035,
+ "playing": 0,
+ "visits": 1078,
  "favorites": 6,
  "maxPlayers": 8,
- "updated": "2026-12-24T01:49:32.981Z",
+ "updated": "2026-12-25T01:11:06.408Z",
  "genre": "Simulation / Incremental Simulator",
  "upVotes": 6,
  "downVotes": 0,
  "icon": "https://tr.rbxcdn.com/180DAY-557fd417c2122a6dfc62b0cf8278e481/150/150/Image/Png/noFilter",
- "servers": 1
+ "servers": 0
 }
