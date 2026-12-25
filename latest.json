@@ -1,11 +1,11 @@
 {
- "time": 1798237540552,
+ "time": 1798237840396,
  "universeId": 10788357580,
  "placeId": 85646574123730,
  "name": "Cars vs Bricks",
  "creator": "Haanyaaj",
- "playing": 1,
- "visits": 1369,
+ "playing": 0,
+ "visits": 1370,
  "favorites": 6,
  "maxPlayers": 8,
  "updated": "2026-12-25T18:33:33.699Z",
@@ -13,5 +13,5 @@
  "upVotes": 6,
  "downVotes": 1,
  "icon": "https://tr.rbxcdn.com/180DAY-557fd417c2122a6dfc62b0cf8278e481/150/150/Image/Png/noFilter",
- "servers": 1
+ "servers": 0
 }
