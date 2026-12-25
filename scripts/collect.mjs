@@ -3,6 +3,7 @@
 // Écrit latest.json et history.json dans le dossier.
 // Clé optionnelle : ROBLOX_API_KEY (secret chiffré GitHub), jamais écrite dans un fichier.
 import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { createHmac } from "node:crypto";
 import { join } from "node:path";
 
 const UNIVERSE = process.env.UNIVERSE_ID || "10788357580";
@@ -74,6 +75,7 @@ await writeFile(join(OUT, "history.json"), JSON.stringify(history));
 await collectAnalytics();
 await collectLive();
 await collectNow();
+await collectFeedback();
 console.log(`${latest.name} : ${latest.playing} en ligne, ${latest.visits} visites, ${history.length} relevés`);
 
 // ---------- Stats des joueurs et des pubs (API Analytics de Roblox, clé requise) ----------
@@ -274,4 +276,81 @@ async function collectNow() {
 	}
 	await writeFile(file, JSON.stringify(result));
 	console.log(`En ce moment : ${result.servers.length} serveur(s)${result.error ? ", erreur " + result.error : ""}`);
+}
+
+// ---------- Avis des joueurs (DataStore « Feedback_v1 », clé requise) ----------
+// Le site est public : ni pseudo ni identifiant de joueur ne partent dans le fichier. La liste est
+// relue à chaque relevé, donc un avis effacé chez Roblox disparaît aussi du site.
+async function collectFeedback() {
+	const file = join(OUT, "feedback.json");
+	let old = { list: [] };
+	try {
+		old = JSON.parse(await readFile(file, "utf8"));
+	} catch {}
+	const save = (more, list = old.list ?? []) => writeFile(file, JSON.stringify({ time: Date.now(), ...more, list }));
+	if (!API_KEY) return save({ missingKey: true });
+
+	const base = `https://apis.roblox.com/cloud/v2/universes/${UNIVERSE}/data-stores/Feedback_v1/entries`;
+	const read = async (url) => {
+		const res = await fetch(url, { headers: { "x-api-key": API_KEY, Accept: "application/json" }, signal: AbortSignal.timeout(15e3) });
+		const json = await res.json().catch(() => ({}));
+		if (!res.ok) throw new Error(`${res.status} ${json.message || ""}`.trim());
+		return json;
+	};
+	try {
+		const ids = [];
+		let token = "";
+		do {
+			const json = await read(`${base}?maxPageSize=100${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`);
+			ids.push(...(json.dataStoreEntries ?? []).map((e) => e.id));
+			token = json.nextPageToken;
+		} while (token);
+
+		// L'adresse d'un avis contient l'identifiant du joueur : on ne garde qu'une empreinte secrète.
+		const print = (id) => createHmac("sha256", API_KEY).update(id).digest("hex").slice(0, 16);
+		const known = new Map((old.list ?? []).map((f) => [f.id, f]));
+		const list = ids.map((id) => known.get(print(id))).filter(Boolean);
+		const fresh = ids.filter((id) => !known.has(print(id))).slice(0, 300); // le reste au relevé suivant
+		let failed = 0;
+		for (let i = 0; i < fresh.length; i += 5) {
+			await Promise.all(
+				fresh.slice(i, i + 5).map(async (id) => {
+					try {
+						let value = (await read(`${base}/${encodeURIComponent(id)}`)).value;
+						if (typeof value === "string") value = JSON.parse(value);
+						list.push({
+							id: print(id),
+							t: Math.floor(Number(value.time) / 60) * 60 || 0,
+							type: ["Avis", "Bug", "Idee"].includes(value.type) ? value.type : "Avis",
+							stars: Number(value.rating) || null,
+							world: Number(value.world) || 0,
+							version: Number(value.placeVersion) || 0,
+							text: hidePersonal(value.text, value.name),
+						});
+					} catch {
+						failed++; // repris au relevé suivant ; pas de détail, le journal est public
+					}
+				}),
+			);
+		}
+		list.sort((a, b) => b.t - a.t);
+		await save({ total: ids.length }, list);
+		console.log(`Avis : ${list.length} sur ${ids.length}, ${failed} à relire`);
+	} catch (err) {
+		await save({ error: String(err.message || err).slice(0, 200) });
+		console.log("Avis : lecture ratée");
+	}
+}
+
+// Cache ce qui peut désigner quelqu'un : son pseudo, les liens, adresses mail, @comptes et numéros de téléphone.
+function hidePersonal(text, name) {
+	let out = String(text ?? "").slice(0, 300);
+	if (name) out = out.replace(new RegExp(String(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[pseudo]");
+	return out
+		.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[mail]")
+		.replace(/(https?:\/\/|www\.)\S+/gi, "[lien]")
+		.replace(/\b[\w-]+(\.[\w-]+)*\.(com|net|org|gg|io|me|fr|co|tv|ly|xyz|app|dev)\b(\/\S*)?/gi, "[lien]")
+		.replace(/@[\w.]{2,}/g, "[compte]")
+		.replace(/\b[\w.]{2,32}#\d{4}\b/g, "[compte]")
+		.replace(/(?:\+|\b0)\d(?:[ .()-]{0,2}\d){6,}|\b\d(?:[ .()-]{0,2}\d){8,}/g, "[numéro]");
 }

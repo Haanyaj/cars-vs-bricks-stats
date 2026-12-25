@@ -63,6 +63,13 @@
 	summary { cursor:pointer; }
 	.seg { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
 	.seg button.on { background:var(--accent); color:#1a1200; border-color:var(--accent); }
+	.fb { max-height:640px; overflow-y:auto; }
+	.fb article { border-top:1px solid var(--line); padding:10px 0; }
+	.fb article:first-child { border-top:0; }
+	.fb .head { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; font-size:13px; color:var(--sub); }
+	.fb .tag { border:1px solid var(--line); border-radius:6px; padding:0 7px; color:var(--ink); }
+	.fb .stars { color:var(--accent); letter-spacing:1px; }
+	.fb p { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 	@media (max-width:640px) {
 		main { padding:14px; }
 		.grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
@@ -146,6 +153,23 @@
 			<div class="panel"><h2>Tutoriel, missions, événements</h2><div class="scroll tall"><table class="rows" id="gMisc"></table></div></div>
 		</div>
 		<div class="panel"><h2>Bugs</h2><div class="scroll"><table class="rows" id="gErr"></table></div></div>
+	</div>
+
+	<h3 id="avis">Avis des joueurs <span class="sub" id="fWhen"></span></h3>
+	<div id="fError" class="panel warn" style="display:none"></div>
+	<div id="fBody" style="display:none">
+		<div class="grid" id="fTiles"></div>
+		<div class="panel"><h2>Notes données</h2><div class="scroll"><table class="rows" id="fStars"></table></div></div>
+		<div class="panel">
+			<h2>Tous les avis <span class="sub" id="fCount"></span></h2>
+			<p class="note">Du plus récent au plus ancien. Pseudos, liens, comptes et numéros de téléphone sont cachés.</p>
+			<div class="seg" id="fType">
+				<button data-k="">Tout</button><button data-k="Avis">Avis</button><button data-k="Bug">Bugs</button><button data-k="Idee">Idées</button>
+				<select id="fNote" aria-label="Note"><option value="">Toutes les notes</option><option value="5">5 étoiles</option><option value="4">4 étoiles</option><option value="3">3 étoiles</option><option value="2">2 étoiles</option><option value="1">1 étoile</option></select>
+				<input id="fSearch" type="search" placeholder="Chercher un mot" aria-label="Chercher un mot" />
+			</div>
+			<div class="fb" id="fList"></div>
+		</div>
 	</div>
 
 	<h3>Joueurs <span class="sub" id="aWhen"></span></h3>
@@ -676,6 +700,47 @@ function renderTotals() {
 		tile("Bugs", num(sumOf(t, "err:")), "depuis le 21/12"),
 	);
 }
+let feedback = null, feedbackType = "";
+const FB = { Avis: "Avis", Bug: "Bug", Idee: "Idée" };
+function renderFeedback() {
+	const broken = !feedback || feedback.missingKey || feedback.error, list = feedback?.list ?? [];
+	$("fWhen").textContent = feedback ? "· relevé " + ago(feedback.time) : "";
+	$("fError").style.display = broken ? "" : "none";
+	if (broken) $("fError").textContent = !feedback ? "Les avis n'ont pas encore été relevés." : /^40[13]/.test(feedback.error)
+		? "Les avis sont bloqués : la clé Roblox n'a pas le droit universe-datastores.objects:list."
+		: "Les avis n'ont pas été lus au dernier relevé" + (feedback.error ? " : " + feedback.error : ".");
+	$("fBody").style.display = list.length || !broken ? "" : "none";
+	const of = (k) => list.filter((f) => f.type === k), rated = list.filter((f) => f.stars), week = list.filter((f) => Date.now() / 1000 - f.t < 7 * 86400);
+	const avg = (l) => l.length ? l.reduce((a, f) => a + f.stars, 0) / l.length : null, weekRated = week.filter((f) => f.stars);
+	$("fTiles").replaceChildren(
+		tile("Messages reçus", num(list.length), num(week.length) + " sur 7 jours"),
+		tile("Note moyenne", rated.length ? num(avg(rated), 2) + " / 5" : "–", num(rated.length) + " note(s)" + (weekRated.length ? ", " + num(avg(weekRated), 2) + " sur 7 jours" : "")),
+		tile("Bugs signalés", num(of("Bug").length), share(of("Bug").length, list.length) + " des messages"),
+		tile("Idées", num(of("Idee").length), share(of("Idee").length, list.length) + " des messages"),
+		tile("Dernier message", list.length ? ago(list[0].t * 1000) : "–", list.length ? new Date(list[0].t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : ""),
+	);
+	grid($("fStars"), ["Note", "Avis", "Part"], rated.length ? [5, 4, 3, 2, 1].map((n) => { const c = rated.filter((f) => f.stars === n).length; return [n + (n > 1 ? " étoiles" : " étoile"), c, num(c), share(c, rated.length)]; }) : [], "Pas encore de note");
+	renderFeedbackList();
+}
+function renderFeedbackList() {
+	const all = feedback?.list ?? [], note = Number($("fNote").value), plain = (x) => x.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), word = plain($("fSearch").value.trim());
+	document.querySelectorAll("#fType button").forEach((b) => b.classList.toggle("on", b.dataset.k === feedbackType));
+	const shown = all.filter((f) => (!feedbackType || f.type === feedbackType) && (!note || f.stars === note) && (!word || plain(f.text).includes(word)));
+	$("fCount").textContent = shown.length === all.length ? `(${num(all.length)})` : `(${num(shown.length)} sur ${num(all.length)})`;
+	const add = (box, tag, cls, text) => { const e = document.createElement(tag); e.className = cls; e.textContent = text; box.append(e); return e; };
+	$("fList").replaceChildren(...shown.map((f) => {
+		const card = document.createElement("article"), head = add(card, "div", "head", "");
+		add(head, "span", "tag", FB[f.type] ?? f.type);
+		if (f.stars) { const s = add(head, "span", "stars", "★".repeat(f.stars) + "☆".repeat(5 - f.stars)); s.setAttribute("role", "img"); s.setAttribute("aria-label", f.stars + " sur 5"); }
+		add(head, "span", "", `${new Date(f.t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${ago(f.t * 1000)}`);
+		add(head, "span", "", [f.world ? WORLDS[f.world - 1] || "Monde " + f.world : "", f.version ? "version " + f.version : ""].filter(Boolean).join(" · "));
+		add(card, "p", "", f.text);
+		return card;
+	}));
+	if (!shown.length) add($("fList"), "div", "sub", all.length ? "Aucun message avec ces filtres" : "Pas encore de message");
+}
+document.querySelectorAll("#fType button").forEach((b) => b.addEventListener("click", () => { feedbackType = b.dataset.k; renderFeedbackList(); }));
+$("fNote").onchange = $("fSearch").oninput = renderFeedbackList;
 function renderStale() {
 	const old = latest && Date.now() - latest.time > 3600e3;
 	$("stale").style.display = old ? "" : "none";
@@ -695,9 +760,11 @@ async function loadHistory() {
 	renderAnalytics();
 	gameStats = await get("livestats.json", null);
 	nowStats = await get("now.json", null);
+	feedback = await get("feedback.json", null);
 	renderLive();
 	renderNow();
 	renderTotals();
+	renderFeedback();
 	renderStale();
 }
 async function tickLive() {
