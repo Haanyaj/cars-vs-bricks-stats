@@ -298,11 +298,11 @@ async function collectFeedback() {
 		return json;
 	};
 	try {
-		const ids = [];
+		const ids = []; // adresses complètes données par Roblox, déjà encodées
 		let token = "";
 		do {
 			const json = await read(`${base}?maxPageSize=100${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`);
-			ids.push(...(json.dataStoreEntries ?? []).map((e) => e.id));
+			ids.push(...(json.dataStoreEntries ?? []).map((e) => e.path));
 			token = json.nextPageToken;
 		} while (token);
 
@@ -316,7 +316,7 @@ async function collectFeedback() {
 			await Promise.all(
 				fresh.slice(i, i + 5).map(async (id) => {
 					try {
-						let value = (await read(`${base}/${encodeURIComponent(id)}`)).value;
+						let value = (await read(`https://apis.roblox.com/cloud/v2/${id}`)).value;
 						if (typeof value === "string") value = JSON.parse(value);
 						list.push({
 							id: print(id),
