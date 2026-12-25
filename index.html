@@ -174,7 +174,8 @@
 
 <script>
 const UNIVERSE = "10788357580";
-const HISTORY_URL = "https://raw.githubusercontent.com/Haanyaj/cars-vs-bricks-stats/data/";
+const RAW_URL = "https://raw.githubusercontent.com/Haanyaj/cars-vs-bricks-stats/";
+const LAST_URL = "https://api.github.com/repos/Haanyaj/cars-vs-bricks-stats/commits/data";
 const LIVE_URL = "https://games.roproxy.com/v1/games?universeIds=" + UNIVERSE;
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat("fr-FR");
@@ -682,8 +683,11 @@ function renderStale() {
 }
 
 async function loadHistory() {
-	// Adresse unique et pas de cache navigateur : toujours le dernier relevé.
-	const get = (file, fallback) => fetch(HISTORY_URL + file + "?t=" + Date.now(), { cache: "no-store" }).then((r) => r.ok ? r.json() : fallback).catch(() => fallback);
+	// GitHub garde l'adresse de la branche en cache plusieurs minutes. On demande donc le numéro du
+	// dernier relevé, puis ses fichiers à lui. Sans réponse : adresse de la branche.
+	const sha = await fetch(LAST_URL, { headers: { Accept: "application/vnd.github.sha" }, cache: "no-store" }).then((r) => r.ok ? r.text() : "").catch(() => "");
+	const base = RAW_URL + (/^[0-9a-f]{40}$/.test(sha) ? sha : "data") + "/";
+	const get = (file, fallback) => fetch(base + file + "?t=" + Date.now(), { cache: "no-store" }).then((r) => r.ok ? r.json() : fallback).catch(() => fallback);
 	const [l, h] = await Promise.all([get("latest.json", null), get("history.json", [])]);
 	if (l) latest = l;
 	hist = h || [];
@@ -724,7 +728,7 @@ $("now").onclick = refresh;
 addEventListener("resize", render);
 refresh();
 setInterval(tickLive, 30e3);
-setInterval(loadHistory, 5 * 60e3);
+setInterval(loadHistory, 3 * 60e3);
 </script>
 </body>
 </html>
