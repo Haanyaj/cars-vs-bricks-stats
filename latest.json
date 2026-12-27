@@ -1,5 +1,5 @@
 {
- "time": 1798347120891,
+ "time": 1798347420622,
  "universeId": 10788357580,
  "placeId": 85646574123730,
  "name": "Cars vs Bricks",
@@ -12,6 +12,6 @@
  "genre": "Simulation / Incremental Simulator",
  "upVotes": 6,
  "downVotes": 1,
- "icon": "https://tr.rbxcdn.com/180DAY-557fd417c2122a6dfc62b0cf8278e481/150/150/Image/Png/noFilter",
+ "icon": null,
  "servers": 0
 }
